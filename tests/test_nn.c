@@ -32,6 +32,53 @@ static void test_invalid_arguments(void)
     check("freeing NULL is safe", 1);
 }
 
+/*
+ * Regression test: NaN comparisons are always false, so plain range
+ * checks used to accept NaN/infinite momentum, learning rates, inputs
+ * and targets -- and one such training step turned every weight NaN.
+ */
+static void test_non_finite_arguments(void)
+{
+    const size_t layers[] = {2, 4, 1};
+    const double input[2] = {0.0, 1.0};
+    const double nan_input[2] = {NAN, 1.0};
+    const double inf_input[2] = {INFINITY, 1.0};
+    const double target[1] = {1.0};
+    const double nan_target[1] = {NAN};
+    NeuralNetwork *net = nn_create(layers, 3, 42);
+    check("creates network for non-finite tests", net != NULL);
+    if (net == NULL) {
+        return;
+    }
+
+    check("momentum accepts 0.5", nn_set_momentum(net, 0.5) == 0);
+    check("momentum rejects NaN", nn_set_momentum(net, NAN) == -1);
+    check("momentum rejects infinity", nn_set_momentum(net, INFINITY) == -1);
+    check("rejected momentum keeps the previous value",
+          net->momentum == 0.5);
+    nn_set_momentum(net, 0.0);
+
+    check("forward rejects NaN input", nn_forward(net, nan_input) == NULL);
+    check("forward rejects infinite input",
+          nn_forward(net, inf_input) == NULL);
+    check("loss rejects NaN target", nn_loss(net, input, nan_target) == -1.0);
+    check("loss rejects infinite input",
+          nn_loss(net, inf_input, target) == -1.0);
+
+    double before = nn_forward(net, input)[0];
+    check("training rejects NaN learning rate",
+          nn_train_sample(net, input, target, NAN) == -1.0);
+    check("training rejects infinite learning rate",
+          nn_train_sample(net, input, target, INFINITY) == -1.0);
+    check("training rejects NaN target",
+          nn_train_sample(net, input, nan_target, 0.1) == -1.0);
+    check("training rejects infinite input",
+          nn_train_sample(net, inf_input, target, 0.1) == -1.0);
+    check("rejected training leaves the weights unchanged",
+          nn_forward(net, input)[0] == before);
+    nn_free(net);
+}
+
 static void test_forward_and_parameters(void)
 {
     const size_t layers[] = {2, 8, 1};
@@ -216,6 +263,7 @@ static void test_save_and_load(void)
 int main(void)
 {
     test_invalid_arguments();
+    test_non_finite_arguments();
     test_forward_and_parameters();
     test_determinism();
     test_training_reduces_loss();

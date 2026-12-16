@@ -77,7 +77,7 @@ void nn_free(NeuralNetwork *net);
  * Set the momentum coefficient (0 <= momentum < 1, typical 0.9).
  * Momentum keeps a velocity per parameter, which speeds up training
  * and helps escape shallow local minima.
- * Returns 0 on success, -1 on invalid arguments.
+ * Returns 0 on success, -1 on invalid arguments (including NaN/infinity).
  */
 int nn_set_momentum(NeuralNetwork *net, double momentum);
 
@@ -86,21 +86,22 @@ int nn_set_momentum(NeuralNetwork *net, double momentum);
  * Returns a pointer to the output layer (sizes[layer_count - 1] values),
  * owned by the network and valid until the next forward/training call.
  * With softmax output the values are probabilities that sum to 1.
- * Returns NULL on invalid arguments.
+ * Returns NULL on invalid arguments, including non-finite input values.
  */
 const double *nn_forward(NeuralNetwork *net, const double *input);
 
 /*
  * Train on one sample with backpropagation + SGD.
  * Returns the loss (MSE or cross-entropy) measured BEFORE the update,
- * or -1.0 on invalid arguments.
+ * or -1.0 on invalid arguments, including a non-finite learning rate,
+ * input or target. A rejected call leaves the weights unchanged.
  */
 double nn_train_sample(NeuralNetwork *net, const double *input,
                        const double *target, double learning_rate);
 
 /*
  * Loss for one sample (MSE or cross-entropy), without changing weights.
- * Returns -1.0 on invalid arguments.
+ * Returns -1.0 on invalid arguments, including non-finite values.
  */
 double nn_loss(NeuralNetwork *net, const double *input, const double *target);
 

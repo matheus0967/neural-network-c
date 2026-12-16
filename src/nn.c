@@ -231,9 +231,23 @@ NeuralNetwork *nn_create(const size_t *sizes, size_t layer_count, uint64_t seed)
                         NN_OUTPUT_SIGMOID_MSE);
 }
 
+/* NaN comparisons are always false, so range checks alone would let
+   NaN (and infinity) through and poison every weight on the next
+   training step. Reject non-finite values explicitly. */
+static int all_finite(const double *values, size_t count)
+{
+    for (size_t i = 0; i < count; i++) {
+        if (!isfinite(values[i])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 int nn_set_momentum(NeuralNetwork *net, double momentum)
 {
-    if (net == NULL || momentum < 0.0 || momentum >= 1.0) {
+    if (net == NULL || !isfinite(momentum) || momentum < 0.0 ||
+        momentum >= 1.0) {
         return -1;
     }
     net->momentum = momentum;
@@ -246,7 +260,7 @@ int nn_set_momentum(NeuralNetwork *net, double momentum)
 
 const double *nn_forward(NeuralNetwork *net, const double *input)
 {
-    if (net == NULL || input == NULL) {
+    if (net == NULL || input == NULL || !all_finite(input, net->sizes[0])) {
         return NULL;
     }
     memcpy(net->activations[0], input, net->sizes[0] * sizeof(double));
@@ -310,10 +324,14 @@ const double *nn_forward(NeuralNetwork *net, const double *input)
 
 double nn_loss(NeuralNetwork *net, const double *input, const double *target)
 {
-    if (net == NULL || input == NULL || target == NULL) {
+    if (net == NULL || input == NULL || target == NULL ||
+        !all_finite(target, net->sizes[net->layer_count - 1])) {
         return -1.0;
     }
     const double *output = nn_forward(net, input);
+    if (output == NULL) {
+        return -1.0;
+    }
     size_t out_size = net->sizes[net->layer_count - 1];
     if (net->output_type == NN_OUTPUT_SOFTMAX_CE) {
         /* Cross-entropy: -sum(target * log(probability)). */
@@ -339,11 +357,16 @@ double nn_loss(NeuralNetwork *net, const double *input, const double *target)
 double nn_train_sample(NeuralNetwork *net, const double *input,
                        const double *target, double learning_rate)
 {
-    if (net == NULL || input == NULL || target == NULL || learning_rate <= 0.0) {
+    if (net == NULL || input == NULL || target == NULL ||
+        !isfinite(learning_rate) || learning_rate <= 0.0 ||
+        !all_finite(target, net->sizes[net->layer_count - 1])) {
         return -1.0;
     }
 
     const double *output = nn_forward(net, input);
+    if (output == NULL) {
+        return -1.0;
+    }
     size_t last = net->layer_count - 1;
     size_t out_size = net->sizes[last];
 
@@ -520,10 +543,12 @@ NeuralNetwork *nn_load(const char *path)
     for (size_t l = 1; ok && l < net->layer_count; l++) {
         for (size_t i = 0; ok && i < net->sizes[l]; i++) {
             ok = fread(net->weights[l][i], sizeof(double), net->sizes[l - 1],
-                       file) == net->sizes[l - 1];
+                       file) == net->sizes[l - 1] &&
+                 all_finite(net->weights[l][i], net->sizes[l - 1]);
         }
         ok = ok && fread(net->biases[l], sizeof(double), net->sizes[l],
-                         file) == net->sizes[l];
+                         file) == net->sizes[l] &&
+             all_finite(net->biases[l], net->sizes[l]);
     }
     fclose(file);
     if (!ok) {
